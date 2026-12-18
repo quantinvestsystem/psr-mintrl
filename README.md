@@ -76,6 +76,10 @@ cd js && npm test
 
 An MQL5 version for MetaTrader 5 is being prepared for the MQL5 Code Base and will be checked against the same vectors.
 
+## Support and changes
+
+Questions, wrong results and feature requests: [GitHub issues](https://github.com/quantinvestsystem/psr-mintrl/issues). A report of a wrong number is most useful with the trade list and the value you expected. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
 ## Reference
 
 Bailey, D. H. and López de Prado, M. (2012). The Sharpe Ratio Efficient Frontier. *Journal of Risk*, 15(2), 3–44.
