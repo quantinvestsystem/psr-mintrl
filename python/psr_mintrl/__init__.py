@@ -1,7 +1,9 @@
-"""Probabilistic Sharpe Ratio and Minimum Track Record Length per trade.
+"""Probabilistic Sharpe Ratio, Minimum Track Record Length and Deflated Sharpe Ratio per trade.
 
 Bailey, D. H. and López de Prado, M. (2012). The Sharpe Ratio Efficient Frontier.
 Journal of Risk, 15(2).
+Bailey, D. H. and López de Prado, M. (2014). The Deflated Sharpe Ratio: Correcting for
+Selection Bias, Backtest Overfitting and Non-Normality. Journal of Portfolio Management, 40(5).
 
 No dependencies beyond the standard library. Online calculator with the same formulas:
 https://quantinvest.co/tools/psr-calculator/
@@ -13,13 +15,15 @@ from dataclasses import dataclass
 from statistics import NormalDist
 from typing import Iterable, List, Optional
 
-__all__ = ["Result", "analyze", "psr", "min_trl", "from_report_averages", "MIN_TRADES"]
-__version__ = "1.0.0"
+__all__ = ["Result", "Deflated", "analyze", "psr", "min_trl", "expected_max_sr", "deflated", "dsr",
+           "from_report_averages", "MIN_TRADES"]
+__version__ = "1.1.0"
 
 MIN_TRADES = 30
 """Below this many trades PSR is not reported: the normal approximation behind it is too rough."""
 
 _N = NormalDist()
+EULER_GAMMA = 0.5772156649015329
 
 # Verdicts
 TOO_FEW = "too_few"                    # fewer than MIN_TRADES trades
@@ -99,6 +103,58 @@ def psr(returns: Iterable[float], sr_benchmark: float = 0.0) -> Optional[float]:
 def min_trl(returns: Iterable[float], sr_benchmark: float = 0.0, confidence: float = 0.95) -> Optional[float]:
     """Number of trades this Sharpe ratio needs to beat the benchmark at the given confidence."""
     return analyze(returns, sr_benchmark, confidence).min_trl
+
+
+def expected_max_sr(n_trials: int, sr_variance: float) -> float:
+    """Expected maximum Sharpe ratio of n_trials independent trials with no edge (SR0 of the DSR).
+
+    SR0 = sqrt(V) * ((1 - g) * inv_cdf(1 - 1/N) + g * inv_cdf(1 - 1/(N*e))), g = Euler-Mascheroni constant,
+    V = variance of the trials' Sharpe ratios. One trial: SR0 = 0 (nothing to deflate).
+    """
+    if int(n_trials) != n_trials or n_trials < 1:
+        raise ValueError("n_trials must be a whole number >= 1")
+    if not (sr_variance >= 0 and math.isfinite(sr_variance)):
+        raise ValueError("sr_variance must be a finite number >= 0")
+    if n_trials == 1:
+        return 0.0
+    return math.sqrt(sr_variance) * ((1.0 - EULER_GAMMA) * _N.inv_cdf(1.0 - 1.0 / n_trials)
+                                     + EULER_GAMMA * _N.inv_cdf(1.0 - 1.0 / (n_trials * math.e)))
+
+
+@dataclass(frozen=True)
+class Deflated:
+    n_trials: int
+    sr_variance: Optional[float]  # variance of the trials' per-trade Sharpe ratios used for SR0
+    sr0: Optional[float]          # expected maximum SR of n_trials trials without edge (the benchmark)
+    dsr: Optional[float]          # deflated Sharpe ratio = PSR against SR0
+    result: Result                # full analysis against SR0: min_trl and more_trades are after deflation
+
+
+def deflated(returns: Iterable[float], n_trials: int, sr_variance: Optional[float] = None,
+             confidence: float = 0.95) -> Deflated:
+    """Deflated Sharpe ratio of the selected strategy after n_trials tried variants.
+
+    sr_variance: variance of the per-trade Sharpe ratios of all trials. When it is not given, every trial
+    is assumed to be noise with as many trades as this one: V = 1 / (n - 1), the sampling variance of the
+    per-trade SR at SR = 0 used by PSR. The measured spread of real trials can be larger or smaller: pass it if you can.
+    """
+    r = [float(x) for x in returns]
+    n = sum(1 for x in r if math.isfinite(x))
+    if sr_variance is None and n >= 2:
+        sr_variance = 1.0 / (n - 1)
+    if sr_variance is None:
+        if int(n_trials) != n_trials or n_trials < 1:
+            raise ValueError("n_trials must be a whole number >= 1")
+        res = analyze(r, 0.0, confidence)
+        return Deflated(int(n_trials), None, None, None, res)
+    sr0 = expected_max_sr(n_trials, sr_variance)
+    res = analyze(r, sr0, confidence)
+    return Deflated(int(n_trials), sr_variance, sr0, res.psr, res)
+
+
+def dsr(returns: Iterable[float], n_trials: int, sr_variance: Optional[float] = None) -> Optional[float]:
+    """Probability that the true SR per trade is above what the best of n_trials no-edge trials would show."""
+    return deflated(returns, n_trials, sr_variance).dsr
 
 
 def from_report_averages(total_trades: int, profit_trades_pct: float,

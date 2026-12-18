@@ -1,6 +1,7 @@
 /*!
- * psr-mintrl: Probabilistic Sharpe Ratio and Minimum Track Record Length per trade.
+ * psr-mintrl: Probabilistic Sharpe Ratio, Minimum Track Record Length and Deflated Sharpe Ratio per trade.
  * Bailey, D. H. and López de Prado, M. (2012). The Sharpe Ratio Efficient Frontier. Journal of Risk, 15(2).
+ * Bailey, D. H. and López de Prado, M. (2014). The Deflated Sharpe Ratio. Journal of Portfolio Management, 40(5).
  * MIT License. Online calculator with the same formulas: https://quantinvest.co/tools/psr-calculator/
  */
 (function (root, factory) {
@@ -9,6 +10,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
   var MIN_TRADES = 30;
+  var EULER_GAMMA = 0.5772156649015329;
 
   // Φ(x): West (2005), "Better approximations to cumulative normal functions"; error about 1e-15.
   function normCdf(x) {
@@ -94,6 +96,34 @@
   function psr(values, srBenchmark) { return analyze(values, srBenchmark).psr; }
   function minTrl(values, srBenchmark, confidence) { return analyze(values, srBenchmark, confidence).minTrl; }
 
+  // Expected maximum SR of nTrials independent trials with no edge (SR0 of the DSR); one trial: 0.
+  function expectedMaxSr(nTrials, srVariance) {
+    if (!(Math.floor(nTrials) === nTrials && nTrials >= 1)) throw new RangeError("nTrials must be a whole number >= 1");
+    if (!(srVariance >= 0 && isFinite(srVariance))) throw new RangeError("srVariance must be a finite number >= 0");
+    if (nTrials === 1) return 0;
+    return Math.sqrt(srVariance) * ((1 - EULER_GAMMA) * normInv(1 - 1 / nTrials)
+      + EULER_GAMMA * normInv(1 - 1 / (nTrials * Math.E)));
+  }
+
+  /**
+   * Deflated Sharpe ratio after nTrials tried variants: PSR against the expected best SR of nTrials no-edge trials.
+   * srVariance: variance of the trials' per-trade Sharpe ratios; when omitted, every trial is assumed to be noise
+   * with as many trades as this one (V = 1 / (n - 1)). Returns { nTrials, srVariance, sr0, dsr, result }.
+   */
+  function deflated(values, nTrials, srVariance, confidence) {
+    var n = 0, i;
+    for (i = 0; i < values.length; i++) if (isFinite(Number(values[i]))) n++;
+    if ((srVariance === undefined || srVariance === null) && n >= 2) srVariance = 1 / (n - 1);
+    if (srVariance === undefined || srVariance === null) {
+      if (!(Math.floor(nTrials) === nTrials && nTrials >= 1)) throw new RangeError("nTrials must be a whole number >= 1");
+      return { nTrials: nTrials, srVariance: null, sr0: null, dsr: null, result: analyze(values, 0, confidence) };
+    }
+    var sr0 = expectedMaxSr(nTrials, srVariance), res = analyze(values, sr0, confidence);
+    return { nTrials: nTrials, srVariance: srVariance, sr0: sr0, dsr: res.psr, result: res };
+  }
+
+  function dsr(values, nTrials, srVariance) { return deflated(values, nTrials, srVariance).dsr; }
+
   // Four numbers from an MT5 Strategy Tester report. Every win = average win, every loss = average loss,
   // so the spread is understated: SR is an upper limit, PSR optimistic, MinTRL a lower bound.
   function fromReportAverages(totalTrades, profitTradesPct, avgProfit, avgLoss) {
@@ -102,6 +132,7 @@
     return v;
   }
 
-  return { analyze: analyze, psr: psr, minTrl: minTrl, fromReportAverages: fromReportAverages,
-    normCdf: normCdf, normInv: normInv, MIN_TRADES: MIN_TRADES, version: "1.0.0" };
+  return { analyze: analyze, psr: psr, minTrl: minTrl, expectedMaxSr: expectedMaxSr, deflated: deflated, dsr: dsr,
+    fromReportAverages: fromReportAverages, normCdf: normCdf, normInv: normInv, MIN_TRADES: MIN_TRADES,
+    version: "1.1.0" };
 });

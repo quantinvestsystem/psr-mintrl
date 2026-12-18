@@ -40,6 +40,13 @@ class Vectors(unittest.TestCase):
                 self.close(P.min_trl(r, 0.0, 0.90), e["min_trl_0_0.90"], TOL["min_trl"], "min_trl 0.90")
                 self.assertEqual(res.more_trades, e["more_trades_0_0.95"])
                 self.assertEqual(res.verdict, e["verdict_0_0.95"])
+                for key, w in c["expected_dsr"].items():
+                    t, v = key.split("_")
+                    d = P.deflated(r, int(t), None if v == "noise" else float(v), 0.95)
+                    self.close(d.sr0, w["sr0"], TOL["sr0"], f"sr0 {key}")
+                    self.close(d.dsr, w["dsr"], TOL["psr"], f"dsr {key}")
+                    self.close(d.result.min_trl, w["min_trl"], TOL["min_trl"], f"min_trl after deflation {key}")
+                    self.close(P.dsr(r, int(t), None if v == "noise" else float(v)), w["dsr"], TOL["psr"], f"dsr() {key}")
 
 
 class EdgeCases(unittest.TestCase):
@@ -53,6 +60,21 @@ class EdgeCases(unittest.TestCase):
 
     def test_too_few(self):
         self.assertEqual(P.analyze([1.0, 2.0]).verdict, P.TOO_FEW)
+
+    def test_one_trial_is_psr(self):
+        r = DOC["cases"][0]["returns"]
+        self.assertEqual(P.dsr(r, 1), P.psr(r))
+
+    def test_more_trials_deflate_more(self):
+        r = DOC["cases"][0]["returns"]
+        self.assertGreater(P.dsr(r, 10), P.dsr(r, 1000))
+
+    def test_bad_trials(self):
+        for bad in (0, 2.5, -3):
+            with self.assertRaises(ValueError):
+                P.deflated([1.0, -1.0, 2.0, 3.0], bad)
+        with self.assertRaises(ValueError):
+            P.expected_max_sr(10, -0.1)
 
     def test_bad_confidence(self):
         with self.assertRaises(ValueError):

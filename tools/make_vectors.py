@@ -29,6 +29,27 @@ def reference(r, sr_star, confidence):
     return {"n": n, "sr": sr, "skewness": g1, "kurtosis": k, "psr": psr, "min_trl": mintrl}
 
 
+# DSR settings checked in every case: (n_trials, sr_variance); None = noise trials of the same length, 1 / (n - 1).
+DSR_SETTINGS = [(1, None), (10, None), (100, 0.01)]
+
+
+def reference_dsr(r, n_trials, sr_variance, confidence=0.95):
+    """Bailey and López de Prado (2014): SR0 from the expected maximum of N no-edge trials, then PSR(SR0)."""
+    n = len(r)
+    v = 1.0 / (n - 1) if sr_variance is None else sr_variance
+    if n_trials == 1:
+        sr0 = 0.0
+    else:
+        g = float(np.euler_gamma)
+        sr0 = float(math.sqrt(v) * ((1 - g) * norm.ppf(1 - 1 / n_trials) + g * norm.ppf(1 - 1 / (n_trials * math.e))))
+    ref = reference(r, sr0, confidence)
+    return {"sr0": sr0, "dsr": ref["psr"], "min_trl": ref["min_trl"]}
+
+
+def dsr_key(n_trials, sr_variance):
+    return f"{n_trials}_{'noise' if sr_variance is None else sr_variance}"
+
+
 def report_averages(total, win_pct, avg_win, avg_loss):
     k = round(total * win_pct / 100)
     return [abs(avg_win)] * k + [-abs(avg_loss)] * (total - k)
@@ -53,6 +74,7 @@ def case(name, description, returns, verdict, source=None):
             "more_trades_0_0.95": None if mintrl is None else max(0, math.ceil(mintrl) - base["n"]),
             "verdict_0_0.95": verdict,
         },
+        "expected_dsr": {dsr_key(t, v): reference_dsr(returns, t, v) for t, v in DSR_SETTINGS},
     }
     if source:
         out["report_averages"] = source
@@ -72,7 +94,7 @@ def main():
     ]
     doc = {
         "reference": f"numpy {np.__version__}, scipy {__import__('scipy').__version__}",
-        "tolerance": {"sr": 1e-8, "skewness": 1e-8, "kurtosis": 1e-8, "psr": 1e-6, "min_trl": 1e-6},
+        "tolerance": {"sr": 1e-8, "skewness": 1e-8, "kurtosis": 1e-8, "psr": 1e-6, "min_trl": 1e-6, "sr0": 1e-10},
         "cases": cases,
     }
     (ROOT / "test-vectors.json").write_text(json.dumps(doc, indent=1) + "\n")
